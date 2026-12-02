@@ -1,5 +1,9 @@
 from datetime import datetime, timedelta, timezone
 import unittest
+import tempfile
+from pathlib import Path
+
+import database
 
 from fastapi.testclient import TestClient
 import jwt
@@ -27,6 +31,9 @@ def cabecera_login(username, password):
 class PruebasApiTienda(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.tempdir = tempfile.TemporaryDirectory()
+        database.DB_PATH = Path(cls.tempdir.name) / "prueba.db"
+        database.inicializar()
         cls.ana = cabecera_login("ana", "ana123")
         cls.admin = cabecera_login("admin", "admin123")
 
@@ -66,7 +73,7 @@ class PruebasApiTienda(unittest.TestCase):
         self.assertEqual(registrado.json(), {
             "username": datos["username"], "nombre": datos["nombre"], "rol": "cliente"
         })
-        self.assertEqual(cliente.post("/auth/registro", json=datos).status_code, 409)
+        self.assertEqual(cliente.post("/auth/registro", json=datos).status_code, 400)
         hash_guardado = seguridad.buscar_usuario(datos["username"])["password_hash"]
         self.assertNotEqual(hash_guardado, datos["password"])
         self.assertTrue(seguridad.verificar_password(datos["password"], hash_guardado))
@@ -76,6 +83,33 @@ class PruebasApiTienda(unittest.TestCase):
         self.assertEqual(yo.status_code, 200)
         self.assertEqual(yo.json(), registrado.json())
         self.assertEqual(cliente.delete("/productos/1", headers=cabecera).status_code, 403)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tempdir.cleanup()
+
+    def test_integridad_y_persistencia(self):
+        categoria = cliente.post("/categorias", json={"nombre": "Persistente"}, headers=self.ana)
+        self.assertEqual(categoria.status_code, 201)
+        categoria_id = categoria.json()["id"]
+        self.assertEqual(cliente.post("/categorias", json={"nombre": "Persistente"}, headers=self.ana).status_code, 400)
+        producto = cliente.post("/productos", json={
+            "nombre": "Producto persistente", "precio": 1000, "categoria_id": categoria_id
+        }, headers=self.ana)
+        self.assertEqual(producto.status_code, 201)
+        producto_id = producto.json()["id"]
+        self.assertEqual(cliente.delete(f"/categorias/{categoria_id}", headers=self.admin).status_code, 400)
+        self.assertEqual(cliente.post("/productos", json={
+            "nombre": "Error", "precio": 1, "categoria_id": 99999
+        }, headers=self.ana).status_code, 400)
+        relacionados = cliente.get(f"/categorias/{categoria_id}/productos").json()
+        self.assertEqual(relacionados["productos"][0]["id"], producto_id)
+        database.inicializar()
+        self.assertEqual(cliente.get(f"/productos/{producto_id}").status_code, 200)
+        self.assertEqual(cliente.delete(f"/productos/{producto_id}", headers=self.admin).status_code, 200)
+        self.assertEqual(cliente.delete(f"/categorias/{categoria_id}", headers=self.admin).status_code, 200)
+        database.inicializar()
+        self.assertEqual(cliente.get(f"/categorias/{categoria_id}").status_code, 404)
 
     def test_login_incorrecto_y_tokens_invalidos(self):
         fallo = cliente.post("/auth/login", data={"username": "ana", "password": "incorrecta"})

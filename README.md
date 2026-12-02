@@ -1,10 +1,10 @@
-# API de la Tienda
+# API de la tienda con SQLite
 
-Proyecto académico de la Guía 3 de FastAPI del programa Análisis y Desarrollo de Software (ADSO) del SENA. Continúa la API de la Guía 2 y agrega inicio de sesión con JWT, hashing de contraseñas con bcrypt y permisos según el rol.
+Proyecto de las guías anteriores actualizado para las actividades 3.3 y 3.4 de GA5. La API conserva los CRUD, el inicio de sesión JWT y los permisos, y guarda productos, categorías, usuarios, marcas y proveedores en SQLite.
 
-## Ejecutar el proyecto
+## Iniciar en Windows
 
-Requiere Python 3.10 o superior. En PowerShell, desde la carpeta del proyecto:
+Desde PowerShell, en la carpeta del proyecto:
 
 ```powershell
 python -m venv .venv
@@ -12,63 +12,34 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn main:app --reload
 ```
 
-En Ubuntu o WSL:
+Abra http://127.0.0.1:8000/docs. Al iniciar se crea automáticamente `tienda.db` junto a `database.py`. La base se inicializa una sola vez y las modificaciones sobreviven al reinicio. SQLite viene con Python.
 
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m uvicorn main:app --reload
-```
-
-Abre [Swagger UI](http://127.0.0.1:8000/docs). Para probar una ruta, selecciona **Try it out** y luego **Execute**. Usa **Authorize** para cambiar de cuenta y **Logout** para volver a probar sin token.
-
-| Usuario de prueba | Contraseña | Rol |
+| Usuario | Contraseña | Rol |
 | --- | --- | --- |
-| ana | ana123 | cliente |
 | admin | admin123 | admin |
+| admin@tienda.com | admin123 | admin |
+| ana | ana123 | cliente |
 
-## Rutas y permisos
+## Pruebas
 
-| Petición | Acceso | Estado de éxito |
-| --- | --- | --- |
-| GET / | Público | 200 |
-| POST /auth/login | Público. Recibe username y password como formulario | 200 |
-| POST /auth/registro | Público. Recibe username, nombre y password como JSON y asigna el rol cliente | 201 |
-| GET /auth/yo | Cualquier cuenta con JWT válido | 200 |
-| GET de colección o por ID | Público | 200 |
-| POST de colección | Cualquier cuenta con JWT válido | 201 |
-| PUT por ID | Cualquier cuenta con JWT válido | 200 |
-| DELETE por ID | Rol admin | 200 |
+1. En Swagger, pruebe GET /productos y GET /categorias sin autenticarse.
+2. Pruebe POST /categorias sin token y observe el 401.
+3. Pulse Authorize, entre como ana y cree una categoría con `{"nombre":"Cámaras","descripcion":"Accesorios de video"}`.
+4. Cree un producto con `{"nombre":"Cámara HD","precio":150000,"categoria_id":4}`. Reemplace 4 por el ID devuelto al crear la categoría. También se acepta el campo anterior `categoria` con el nombre de una categoría existente.
+5. Consulte GET /categorias/{id}/productos. Intente borrar la categoría como Ana y compruebe el 403.
+6. Cierre la sesión y entre como admin. Borrar una categoría con productos devuelve 400. Borre el producto y después la categoría.
+7. Cree un producto, detenga el servidor con Ctrl+C, vuelva a ejecutarlo y confirme que aparece con GET /productos.
 
-El CRUD aplica a `/productos`, `/categorias`, `/marcas` y `/proveedores`. Marcas y proveedores son los dos recursos adicionales incorporados a esta versión. El repositorio base contenía productos y categorías.
+Use PUT para actualizar. Una categoría duplicada devuelve 400 y una categoría inexistente devuelve 404. Los GET son públicos, POST y PUT requieren autenticación y DELETE exige rol admin. Los usuarios registrados también se guardan, con su contraseña en forma de hash bcrypt.
 
-Productos recibe `nombre`, `precio` y `categoria`. Categorías, marcas y proveedores reciben `nombre`. El servidor crea el ID. La respuesta al crear un producto también incluye `creado_por`.
+## Estructura
 
-## Prueba rápida
+- `database.py` crea las tablas y abre conexiones con claves foráneas activadas.
+- `seguridad.py` verifica contraseñas y tokens JWT.
+- `routers/auth.py` ofrece login y registro.
+- `routers/productos.py` y `routers/categorias.py` implementan el CRUD con consultas SQL parametrizadas. Categorías incluye un JOIN para consultar sus productos.
+- `routers/marcas.py` y `routers/proveedores.py` conservan los recursos adicionales de la guía anterior, ahora con persistencia.
 
-1. Ejecuta `GET /productos` antes de iniciar sesión. Devuelve 200.
-2. Intenta `POST /productos` con `{"nombre":"Webcam HD","precio":150000,"categoria":"Perifericos"}` sin iniciar sesión. Devuelve 401.
-3. En **Authorize**, entra como Ana y repite el POST. Devuelve 201 y `creado_por: ana`. Prueba PUT con el ID devuelto.
-4. Intenta borrar ese ID como Ana. Devuelve 403. Entra como admin y repite DELETE. Devuelve 200.
-5. En `POST /auth/registro`, envía `{"username":"sofia","nombre":"Sofía Demo","password":"sofia123"}`. Inicia sesión con esa cuenta y consulta `GET /auth/yo`.
-6. Repite los permisos en categorías, marcas y proveedores con un cuerpo como `{"nombre":"Ejemplo"}`.
+Para ejecutar las pruebas, instale `requirements-dev.txt` en el entorno virtual y ejecute `python -m unittest discover -s tests -v`. Las pruebas usan una base temporal independiente.
 
-## Organización y alcance
-
-`seguridad.py` guarda los hashes de las contraseñas de prueba y define la firma, la validación de tokens y las dependencias de acceso. `routers/auth.py` reúne el login, el registro y la consulta de la cuenta actual. Cada CRUD tiene su router, y `main.py` los conecta.
-
-Los JWT contienen el identificador del usuario y caducan a los 30 minutos. La cabecera es `Authorization: Bearer <token>`. Un token ausente, inválido o vencido devuelve 401. Una cuenta autenticada sin el rol necesario recibe 403.
-
-Los datos viven en memoria y se reinician junto con el servidor. Las dos cuentas iniciales son para el laboratorio. Cuando no se configura `JWT_SECRET_KEY`, se genera una clave temporal al iniciar el proceso.
-
-## Pruebas automatizadas
-
-En la carpeta del proyecto, instala `requirements-dev.txt` y ejecuta `python -m unittest discover -s tests -v` con el intérprete del entorno virtual. Las pruebas verifican las rutas HTTP, el registro, los permisos, el inicio de sesión fallido y el rechazo de tokens inválidos o vencidos.
-
-## Evidencias de la Guía 3
-
-En `evidencias/guia3/` se encuentran los cuatro documentos de entrega y las capturas originales de respuesta. EV01 contiene la reflexión, EV02 el mapa conceptual y el flujo, EV03 la práctica con productos y autenticación, y EV04 los permisos de categorías y los dos recursos adicionales.
-
-Las capturas corresponden a Swagger UI con respuestas reales de la aplicación mediante TestClient en un entorno de prueba automatizado. Los tokens y el comando de reproducción quedan fuera del recorte. Se verificaron 34 respuestas en Swagger y las pruebas de `tests/test_api.py` pasaron.
-
-Los recursos adicionales elegidos son marcas y proveedores porque el repositorio de la Guía 2 solo contenía productos y categorías. Si los recursos de la sesión presencial tenían otros nombres, esos dos deben ajustarse a la versión de clase.
+La base se genera localmente y está excluida de Git. En esta adaptación se mantienen los nombres de usuario anteriores y se añade `admin@tienda.com` como cuenta de demostración solicitada por la guía.

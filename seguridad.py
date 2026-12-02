@@ -1,7 +1,10 @@
 from datetime import datetime, timedelta, timezone
 from os import getenv
 from secrets import token_urlsafe
-from threading import Lock
+import sqlite3
+from contextlib import closing
+
+from database import obtener_conexion
 from typing import Annotated
 
 import bcrypt
@@ -26,30 +29,28 @@ def verificar_password(password: str, hash_guardado: str) -> bool:
     )
 
 
-# Cuentas disponibles únicamente para las pruebas del proyecto académico.
-usuarios = {
-    "admin": {"username": "admin", "nombre": "Administrador",
-              "password_hash": hashear_password("admin123"), "rol": "admin"},
-    "ana": {"username": "ana", "nombre": "Ana Cliente",
-            "password_hash": hashear_password("ana123"), "rol": "cliente"},
-}
-registro_lock = Lock()
-
 
 def buscar_usuario(username: str):
-    return usuarios.get(username)
+    with closing(obtener_conexion()) as conexion:
+        fila = conexion.execute(
+            "SELECT username, nombre, password_hash, rol FROM usuarios WHERE username = ?",
+            (username,),
+        ).fetchone()
+        return dict(fila) if fila else None
 
 
 def registrar_usuario(username: str, nombre: str, password: str):
     password_hash = hashear_password(password)
-    with registro_lock:
-        if username in usuarios:
-            raise HTTPException(status_code=409, detail="El usuario ya existe")
-
-        usuario = {"username": username, "nombre": nombre,
-                   "password_hash": password_hash, "rol": "cliente"}
-        usuarios[username] = usuario
-    return usuario
+    try:
+        with closing(obtener_conexion()) as conexion:
+            with conexion:
+                conexion.execute(
+                    "INSERT INTO usuarios (username, nombre, password_hash, rol) VALUES (?, ?, ?, ?)",
+                    (username, nombre, password_hash, "cliente"),
+                )
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=400, detail="El usuario ya existe") from None
+    return buscar_usuario(username)
 
 
 def crear_token(username: str) -> str:

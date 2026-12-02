@@ -1,8 +1,10 @@
+from contextlib import closing
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
+from database import obtener_conexion
 import seguridad
-
 
 router = APIRouter(prefix="/proveedores", tags=["Proveedores"])
 
@@ -11,62 +13,48 @@ class ProveedorEntrada(BaseModel):
     nombre: str
 
 
-proveedores = [
-    {"id": 1, "nombre": "Distribuciones Andinas"},
-    {"id": 2, "nombre": "Tecno Mayorista"},
-    {"id": 3, "nombre": "Suministros Digitales"},
-]
-
-siguiente_id = 4
-
-
-def buscar_indice_proveedor(proveedor_id: int):
-    """Devuelve el índice del proveedor o None si no se encuentra."""
-    for indice, proveedor in enumerate(proveedores):
-        if proveedor["id"] == proveedor_id:
-            return indice
-    return None
-
-
 @router.get("")
 def listar_proveedores():
-    return proveedores
+    with closing(obtener_conexion()) as conexion:
+        return [dict(fila) for fila in conexion.execute("SELECT id, nombre FROM proveedores ORDER BY id")]
 
 
 @router.get("/{proveedor_id}")
 def obtener_proveedor(proveedor_id: int):
-    indice = buscar_indice_proveedor(proveedor_id)
-    if indice is None:
-        raise HTTPException(status_code=404, detail="Proveedor no encontrado")
-    return proveedores[indice]
+    with closing(obtener_conexion()) as conexion:
+        fila = conexion.execute("SELECT id, nombre FROM proveedores WHERE id = ?", (proveedor_id,)).fetchone()
+        if fila is None:
+            raise HTTPException(status_code=404, detail="Proveedor no encontrado")
+        return dict(fila)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED,
              dependencies=[Depends(seguridad.obtener_usuario_actual)])
 def crear_proveedor(proveedor: ProveedorEntrada):
-    global siguiente_id
-
-    nuevo_proveedor = {"id": siguiente_id, **proveedor.model_dump()}
-    proveedores.append(nuevo_proveedor)
-    siguiente_id += 1
-    return nuevo_proveedor
+    with closing(obtener_conexion()) as conexion:
+        with conexion:
+            cursor = conexion.execute("INSERT INTO proveedores (nombre) VALUES (?)", (proveedor.nombre,))
+            return {"id": cursor.lastrowid, "nombre": proveedor.nombre}
 
 
 @router.put("/{proveedor_id}", dependencies=[Depends(seguridad.obtener_usuario_actual)])
 def actualizar_proveedor(proveedor_id: int, proveedor: ProveedorEntrada):
-    indice = buscar_indice_proveedor(proveedor_id)
-    if indice is None:
-        raise HTTPException(status_code=404, detail="Proveedor no encontrado")
-
-    proveedor_actualizado = {"id": proveedor_id, **proveedor.model_dump()}
-    proveedores[indice] = proveedor_actualizado
-    return proveedor_actualizado
+    with closing(obtener_conexion()) as conexion:
+        with conexion:
+            cursor = conexion.execute(
+                "UPDATE proveedores SET nombre = ? WHERE id = ?", (proveedor.nombre, proveedor_id)
+            )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Proveedor no encontrado")
+            return {"id": proveedor_id, "nombre": proveedor.nombre}
 
 
 @router.delete("/{proveedor_id}", dependencies=[Depends(seguridad.requerir_admin)])
 def eliminar_proveedor(proveedor_id: int):
-    indice = buscar_indice_proveedor(proveedor_id)
-    if indice is None:
-        raise HTTPException(status_code=404, detail="Proveedor no encontrado")
-
-    return proveedores.pop(indice)
+    with closing(obtener_conexion()) as conexion:
+        with conexion:
+            fila = conexion.execute("SELECT id, nombre FROM proveedores WHERE id = ?", (proveedor_id,)).fetchone()
+            if fila is None:
+                raise HTTPException(status_code=404, detail="Proveedor no encontrado")
+            conexion.execute("DELETE FROM proveedores WHERE id = ?", (proveedor_id,))
+            return dict(fila)
